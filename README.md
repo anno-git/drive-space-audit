@@ -36,6 +36,15 @@ window.APP_CONFIG = {
 
 `index.html` と同じフォルダのファイルを、HTTPS で配信できる静的ホスティング（社内 Web サーバー、Cloud Storage、GitHub Pages の社内版など）に置きます。
 
+**GitHub Pages に置く場合（おすすめ）**: `config.js` の `CLIENT_ID` は空のままリポジトリに入れ、公開時に自動で差し込みます。
+
+1. リポジトリの Settings → Pages → Source を **GitHub Actions** にする。
+2. Settings → Secrets and variables → Actions → **Variables** に、`CLIENT_ID` を追加する（Secrets ではなく Variables。クライアントIDは公開されても問題のない値です）。
+3. `main` に push すると、`.github/workflows/pages.yml` が公開します。
+4. 公開URLのドメイン（例 `https://owner.github.io`。パスは含めない）を、OAuth クライアントの「承認済みの JavaScript 生成元」に追加する。
+
+fork して使う人は、自分のリポジトリで 1〜2 を行い、自分のクライアントIDを `CLIENT_ID` に設定してください。
+
 ローカルで試すだけなら:
 
 ```

@@ -1,0 +1,38 @@
+# main に push するたびに GitHub Pages へ公開する。
+# OAuth クライアント ID は、リポジトリの「Variables」(CLIENT_ID) から、公開時に config.js へ差し込む。
+# ※ クライアント ID は秘密情報ではない（配信されるページに含まれる）ので、Secrets ではなく Variables を使う。
+name: Deploy to GitHub Pages
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set CLIENT_ID in config.js
+        env:
+          CLIENT_ID: ${{ vars.CLIENT_ID }}
+        run: |
+          if [ -z "$CLIENT_ID" ]; then echo "Repository variable CLIENT_ID is not set (Settings > Secrets and variables > Actions > Variables)"; exit 1; fi
+          sed -i "s|CLIENT_ID: *'[^']*'|CLIENT_ID: '${CLIENT_ID}'|" config.js
+          grep -q "CLIENT_ID: '${CLIENT_ID}'" config.js
+      - name: Remove files not needed for hosting
+        run: rm -rf .github README.md
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
