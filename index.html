@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drive 整理ヘルパー</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="top-in">
+    <h1>Drive 整理ヘルパー</h1>
+    <nav id="tabs" class="tabs" hidden>
+      <button data-tab="home">取得・分析</button>
+      <button data-tab="results">結果</button>
+      <button data-tab="search">さがす</button>
+      <button data-tab="map">容量マップ</button>
+      <button data-tab="settings">対象の設定</button>
+    </nav>
+    <div class="spacer"></div>
+    <div id="who" class="who"></div>
+  </div>
+</header>
+<main>
+  <section id="tab-home" class="tab"></section>
+  <section id="tab-results" class="tab" hidden></section>
+  <section id="tab-search" class="tab" hidden></section>
+  <section id="tab-map" class="tab" hidden></section>
+  <section id="tab-settings" class="tab" hidden></section>
+</main>
+<div id="selbar" class="selbar" hidden></div>
+<dialog id="dlg"></dialog>
+
+<script src="config.js"></script>
+<script src="common.js"></script>
+<script src="presets.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
