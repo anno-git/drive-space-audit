@@ -163,6 +163,7 @@
     } catch (e) {
       // ポップアップが開けない等。ボタンを押してもらう（取得済みの分は保存済みなので安全）
       S.needRelogin = true; renderTab();
+      notify('再ログインが必要です', '取得が止まっています。このタブを開いて「再ログインして続ける」を押してください。');
     } finally { refreshing = false; }
   }
   async function relogin() {
@@ -175,21 +176,36 @@
   }
 
   /* ---------- 処理の実行（取得・更新・分析） ---------- */
+  /* ---------- ブラウザ通知（タブが裏にあるときだけ。通知を許可した人のみ） ---------- */
+  function notify(title, body) {
+    try {
+      if (!('Notification' in window) || Notification.permission !== 'granted' || !document.hidden) return;
+      const n = new Notification(title, { body, tag: 'drive-space-audit' });
+      n.onclick = () => { window.focus(); n.close(); };
+    } catch (_) { /* 通知が使えない環境では何もしない */ }
+  }
+  function askNotifyPermission() {
+    try { if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission(); } catch (_) { /* */ }
+  }
+
   async function runTask(label, fn) {
     if (S.busy) return null;
     S.busy = label; S.progress = { text: '開始しています…' }; S.note = ''; S.error = ''; S.notice = '';
     renderTab();
-    let result = null;
+    let result = null, failed = false;
+    askNotifyPermission();
     try { result = await fn(); }
     catch (e) {
+      failed = true;
       if (e.name === 'Cancelled') S.notice = '中断しました。ここまでの取得内容は保存されています。';
-      else { S.error = e.message; S.errNeedFull = !!e.needFull; }
+      else { S.error = e.message; S.errNeedFull = !!e.needFull; notify('処理が止まりました', e.message); }
     } finally {
       S.busy = ''; S.progress = null; S.note = ''; S.needRelogin = false;
       if (S.search) S.search.res = null; // キャッシュが変わったので、古い検索結果は消す
       try { S.state = await call('getState'); } catch (_) { /* */ }
       refreshStorageEstimate();
       renderChrome(); renderTab();
+      if (!failed) notify('処理が完了しました', label.replace('しています', 'しました') + '。結果を確認してください。');
     }
     return result;
   }
@@ -197,7 +213,7 @@
 
   async function actScan(fresh) {
     if (fresh && S.state && S.state.active && !confirm('すべて取り直します。完了するまでは、いまのキャッシュが残ります。よろしいですか？')) return;
-    const st = await runTask('Driveの一覧を取得しています', () => call('scan', { fresh: !!fresh, includeShared: S.includeShared, expectedBytes: Number(S.about && S.about.storageQuota && S.about.storageQuota.usageInDrive) || 0 }));
+    const st = await runTask('Driveの一覧を取得しています', () => call('scan', { fresh: !!fresh, includeShared: S.includeShared, expectedBytes: S.includeShared ? 0 : (Number(S.about && S.about.storageQuota && S.about.storageQuota.usageInDrive) || 0) }));
     if (st && st.active && !st.scan) await actAnalyze();
   }
   async function actUpdate(quiet) {
@@ -303,9 +319,16 @@
       h('div', { id: 'pg-bar', class: 'bar indeterminate' }, h('i')),
       h('div', { id: 'pg-est', class: 'small' }),
       h('div', { id: 'pg-note', class: 'small muted' }, S.note || ''),
+      notifyHint(),
       S.needRelogin ? h('div', { class: 'notice warn' }, 'ログインの有効期限が切れました。続けるには、もう一度ログインしてください。 ',
         h('button', { class: 'primary small', onclick: relogin }, '再ログインして続ける')) : null,
       h('p', { class: 'small muted' }, 'このタブは開いたままにしてください。閉じても、取得済みの分は保存されていて、あとで続きから再開できます。'));
+  }
+  function notifyHint() {
+    if (!('Notification' in window)) return null;
+    if (Notification.permission === 'granted') return h('p', { class: 'small muted' }, 'このタブが裏にあるときは、再ログインが必要になったときと完了したときに、ブラウザの通知でお知らせします。');
+    if (Notification.permission === 'default') return h('p', { class: 'small' }, h('button', { class: 'ghost small', onclick: () => { Notification.requestPermission().then(() => renderTab()); } }, '通知を許可する'), ' 再ログインが必要になったときと完了したときに、お知らせします。');
+    return h('p', { class: 'small muted' }, 'ブラウザの通知がブロックされています。通知を受け取るには、サイトの設定で許可してください。');
   }
   function updateProgress() {
     const t = $('#pg-text'), n = $('#pg-note');
@@ -613,7 +636,7 @@
       !folder ? fld('並び順', sel('sort', [['size', 'サイズが大きい順'], ['oldest', '最後に使った日が古い順'], ['newest', '更新が新しい順']])) : null,
       fld('表示する件数', sel('limit', [[100, '100'], [300, '300'], [1000, '1000'], [2000, '2000']])),
       h('div', { class: 'wide' },
-        chk('自分が所有するものだけ', 'ownedOnly'),
+        chk('自分が所有するもの（取得した共有ドライブを含む）だけ', 'ownedOnly'),
         !folder ? chk('同じ内容（MD5）のファイルが他にもあるものだけ', 'dupOnly') : null,
         chk('設定の「調べないフォルダ」と「対象外にした項目」を除く（オフなら、すべてを対象に探す）', 'applyExclusions')));
 
@@ -725,7 +748,7 @@
     const o = cur.options || {};
     el.append(h('section', { class: 'card' }, h('h2', {}, '全体の条件'),
       h('label', { class: 'row' }, h('input', { type: 'checkbox', checked: o.ownedOnly !== false,
-        onchange: (e) => { editableProfile().options.ownedOnly = e.target.checked; saveProfiles(); renderSettings(); } }), '自分が所有するファイルだけを対象にする（他の人のファイルは自分の容量に数えられません）'),
+        onchange: (e) => { editableProfile().options.ownedOnly = e.target.checked; saveProfiles(); renderSettings(); } }), '自分が所有するファイルだけを対象にする（他の人のファイルは自分の容量に数えられません。取得した共有ドライブのファイルは、この設定にかかわらず対象に含まれます）'),
       h('label', { class: 'field' }, h('span', {}, '調べる範囲を限定（結果に表示されるパスの先頭部分。空欄なら全体）'),
         h('input', { type: 'text', value: o.scopePrefix || '', placeholder: '例：マイドライブ/Works', style: 'width:100%',
           onchange: (e) => { editableProfile().options.scopePrefix = e.target.value; saveProfiles(); renderSettings(); } })),

@@ -168,7 +168,7 @@
   };
   DC.describeOptions = function (o) {
     o = o || {};
-    const bits = [o.ownedOnly === false ? '他の人が所有するファイルも含める' : '自分が所有するファイルだけ'];
+    const bits = [o.ownedOnly === false ? '他の人が所有するファイルも含める' : '自分が所有するファイル（と、取得した共有ドライブ）だけ'];
     if (o.scopePrefix) bits.push('範囲：' + o.scopePrefix + ' の配下だけ');
     if ((o.excludeFolderNames || []).length) bits.push('調べないフォルダ：' + o.excludeFolderNames.map((x) => '「' + x + '」').join('、'));
     return bits.join(' ／ ');

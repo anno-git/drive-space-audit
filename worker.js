@@ -473,7 +473,7 @@ async function doAnalyze(a) {
   const now = Date.now();
 
   const handle = (f) => {
-    if (opt.ownedOnly && !(f.x & 2)) { otherCount++; return; }
+    if (opt.ownedOnly && !(f.x & 2) && !f.d) { otherCount++; return; }
     if (f.x & 1) {
       trashBytes += f.q; trashCount++;
       for (const o of trashRules) { o.total += f.q; o.count++; pushBounded(o.list, f, o.topN); }
@@ -737,7 +737,7 @@ async function doSearch(a) {
   if (a.dupOnly && !folderMode) {
     md5n = new Map();
     await scanStore('files_' + G, 5000, (f) => {
-      if (!f.h || f.s === 0 || (f.x & 1) || (ownedOnly && !(f.x & 2))) return;
+      if (!f.h || f.s === 0 || (f.x & 1) || (ownedOnly && !(f.x & 2) && !f.d)) return;
       md5n.set(f.h, (md5n.get(f.h) || 0) + 1);
     }, () => {});
   }
@@ -759,7 +759,7 @@ async function doSearch(a) {
   };
   const handle = (f) => {
     const trashed = f.x & 1;
-    if (ownedOnly && !(f.x & 2)) return;
+    if (ownedOnly && !(f.x & 2) && !f.d) return;
     if (state === 'normal' && trashed) return;
     if (state === 'trash' && !trashed) return;
     const pi = f.p ? (fIdx.get(f.p) ?? -1) : -1;
