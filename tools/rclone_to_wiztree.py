@@ -11,6 +11,9 @@ from pathlib import Path
 def format_modtime(modtime_str: str) -> str:
     if not modtime_str:
         return ""
+    # Fast path for standard ISO 8601: "YYYY-MM-DDTHH:MM:SS..."
+    if len(modtime_str) >= 19 and modtime_str[10] == "T":
+        return f"{modtime_str[:4]}/{modtime_str[5:7]}/{modtime_str[8:10]} {modtime_str[11:19]}"
     try:
         dt = datetime.fromisoformat(modtime_str.replace("Z", "+00:00"))
         return dt.strftime("%Y/%m/%d %H:%M:%S")
@@ -29,67 +32,65 @@ def convert_rclone_to_wiztree(
     if root_prefix and not root_prefix.endswith("\\"):
         root_prefix += "\\"
 
-    # Track directory stats (total size, file count, folder count)
-    dir_stats: dict[str, list[int]] = {}
-    all_dirs: set[str] = {""}
+    # Track direct stats per directory: [total_size, files_cnt, folders_cnt]
+    dir_stats: dict[str, list[int]] = {"": [0, 0, 0]}
+    dir_modtimes: dict[str, str] = {}
+    file_lines: list[str] = []
+    default_modtime = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
+
+    def ensure_dir(d: str) -> list[int]:
+        stats = dir_stats.get(d)
+        if stats is None:
+            stats = [0, 0, 0]
+            dir_stats[d] = stats
+            # Ensure ancestors exist and register this folder in its direct parent
+            idx = d.rfind("\\")
+            parent = d[:idx] if idx != -1 else ""
+            p_stats = ensure_dir(parent)
+            p_stats[2] += 1
+        return stats
 
     for item in items:
-        rel_path = item.get("Path", "").replace("/", "\\").strip("\\")
+        raw_path = item.get("Path", "")
+        if not raw_path:
+            continue
+        rel_path = raw_path.replace("/", "\\").strip("\\")
         if not rel_path:
             continue
+
         is_dir = bool(item.get("IsDir", False))
-        size = max(0, int(item.get("Size", 0) or 0))
+        modtime = format_modtime(item.get("ModTime", "")) or default_modtime
 
         if is_dir:
-            all_dirs.add(rel_path)
-            parts = rel_path.split("\\")
-            for i in range(len(parts)):
-                parent = "\\".join(parts[:i])
-                all_dirs.add(parent)
-                stats = dir_stats.setdefault(parent, [0, 0, 0])
-                if i == len(parts) - 1:
-                    stats[2] += 1
+            ensure_dir(rel_path)
+            dir_modtimes[rel_path] = modtime
         else:
-            parts = rel_path.split("\\")
-            for i in range(len(parts)):
-                parent = "\\".join(parts[:i])
-                all_dirs.add(parent)
-                stats = dir_stats.setdefault(parent, [0, 0, 0])
-                stats[0] += size
-                if i == len(parts) - 1:
-                    stats[1] += 1
+            size = int(item.get("Size", 0) or 0)
+            if size < 0:
+                size = 0
+            idx = rel_path.rfind("\\")
+            parent = rel_path[:idx] if idx != -1 else ""
+            p_stats = ensure_dir(parent)
+            p_stats[0] += size
+            p_stats[1] += 1
 
-    # Map existing dir metadata (ModTime)
-    dir_modtimes: dict[str, str] = {}
-    for item in items:
-        if item.get("IsDir", False):
-            rel_path = item.get("Path", "").replace("/", "\\").strip("\\")
-            dir_modtimes[rel_path] = format_modtime(item.get("ModTime", ""))
+            full_path = f"{root_prefix}{rel_path}".replace('"', '""')
+            file_lines.append(
+                f'"{full_path}",{size},{size},{modtime},32,0,0,{size},{size}\n'
+            )
 
-    rows: list[list[object]] = []
-
-    # Add directory rows (root first, then sorted)
-    default_modtime = datetime.now().strftime("%Y/%m/%d %H:%M:%S")
-    for d in sorted(all_dirs):
-        full_path = f"{root_prefix}{d}\\" if d else root_prefix
-        size, files_cnt, folders_cnt = dir_stats.get(d, [0, 0, 0])
-        modtime = dir_modtimes.get(d) or default_modtime
-        if d == "":
-            rows.append([full_path, size, size, modtime, 0, files_cnt, folders_cnt, size, size, size, 0, size, 0])
-        else:
-            rows.append([full_path, size, size, modtime, 0, files_cnt, folders_cnt, size, size])
-
-    # Add file rows
-    for item in items:
-        if item.get("IsDir", False):
+    # Propagate sizes bottom-up (deepest directories first)
+    sorted_dirs = sorted(dir_stats.keys(), key=lambda d: (d.count("\\"), d), reverse=True)
+    for d in sorted_dirs:
+        if not d:
             continue
-        rel_path = item.get("Path", "").replace("/", "\\").strip("\\")
-        full_path = f"{root_prefix}{rel_path}"
-        size = max(0, int(item.get("Size", 0) or 0))
-        modtime = format_modtime(item.get("ModTime", "")) or default_modtime
-        rows.append([full_path, size, size, modtime, 32, 0, 0, size, size])
+        idx = d.rfind("\\")
+        parent = d[:idx] if idx != -1 else ""
+        dir_stats[parent][0] += dir_stats[d][0]
 
-    with output_path.open("w", encoding="utf-8-sig", newline="") as f:
+    # Output directories top-down (root first)
+    sorted_dirs.reverse()
+    with output_path.open("w", encoding="utf-8-sig", newline="", buffering=1024 * 1024) as f:
         f.write("Generated by WizTree 4.33\n")
         writer = csv.writer(f)
         writer.writerow(
@@ -109,10 +110,19 @@ def convert_rclone_to_wiztree(
                 "RESERVEDSPACE",
             ]
         )
-        for row in rows:
-            escaped_name = str(row[0]).replace('"', '""')
-            rest = ",".join(str(x) for x in row[1:])
-            f.write(f'"{escaped_name}",{rest}\n')
+        for d in sorted_dirs:
+            full_path = (f"{root_prefix}{d}\\" if d else root_prefix).replace('"', '""')
+            size, files_cnt, folders_cnt = dir_stats[d]
+            modtime = dir_modtimes.get(d) or default_modtime
+            if d == "":
+                f.write(
+                    f'"{full_path}",{size},{size},{modtime},0,{files_cnt},{folders_cnt},{size},{size},{size},0,{size},0\n'
+                )
+            else:
+                f.write(
+                    f'"{full_path}",{size},{size},{modtime},0,{files_cnt},{folders_cnt},{size},{size}\n'
+                )
+        f.writelines(file_lines)
 
 
 def main() -> None:
