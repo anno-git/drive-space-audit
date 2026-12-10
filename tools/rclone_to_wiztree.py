@@ -25,12 +25,19 @@ def convert_rclone_to_wiztree(
     input_path: Path,
     output_path: Path,
     root_prefix: str = "G:\\",
+    folder_prefixes: list[str] | None = None,
 ) -> None:
     with input_path.open("r", encoding="utf-8") as f:
         items = json.load(f)
 
     if root_prefix and not root_prefix.endswith("\\"):
         root_prefix += "\\"
+
+    prefixes = [
+        p.replace("/", "\\").strip("\\")
+        for p in (folder_prefixes or [])
+        if p.replace("/", "\\").strip("\\")
+    ]
 
     # Track direct stats per directory: [total_size, files_cnt, folders_cnt]
     dir_stats: dict[str, list[int]] = {"": [0, 0, 0]}
@@ -56,6 +63,8 @@ def convert_rclone_to_wiztree(
             continue
         rel_path = raw_path.replace("/", "\\").strip("\\")
         if not rel_path:
+            continue
+        if prefixes and not any(rel_path.startswith(p) for p in prefixes):
             continue
 
         is_dir = bool(item.get("IsDir", False))
@@ -143,10 +152,17 @@ def main() -> None:
         default="G:\\",
         help="Root path prefix for WizTree (default: G:\\)",
     )
+    parser.add_argument(
+        "-f",
+        "--folder",
+        action="append",
+        default=None,
+        help="Extract only items matching folder prefix (can be specified multiple times)",
+    )
     args = parser.parse_args()
 
     output_path = args.output or args.input.with_suffix(".csv")
-    convert_rclone_to_wiztree(args.input, output_path, args.root)
+    convert_rclone_to_wiztree(args.input, output_path, args.root, args.folder)
     print(f"Generated: {output_path}")
 
 
