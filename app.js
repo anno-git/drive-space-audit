@@ -327,7 +327,12 @@
   function notifyHint() {
     if (!('Notification' in window)) return null;
     if (Notification.permission === 'granted') return h('p', { class: 'small muted' }, 'このタブが裏にあるときは、再ログインが必要になったときと完了したときに、ブラウザの通知でお知らせします。');
-    if (Notification.permission === 'default') return h('p', { class: 'small' }, h('button', { class: 'ghost small', onclick: () => { Notification.requestPermission().then(() => renderTab()); } }, '通知を許可する'), ' 再ログインが必要になったときと完了したときに、お知らせします。');
+    if (Notification.permission === 'default') return h('p', { class: 'small' }, h('button', { class: 'ghost small', onclick: () => {
+      S.notifyAsked = true;
+      Promise.resolve(Notification.requestPermission()).then(() => renderTab(), () => renderTab());
+      renderTab();
+    } }, '通知を許可する'), ' 再ログインが必要になったときと完了したときに、お知らせします。',
+    S.notifyAsked ? h('span', { class: 'muted' }, ' ブラウザの許可の表示は、ポップアップではなく、アドレスバーの小さな通知アイコン（鐘のマーク）に出ることがあります。そこで「許可」を選んでください。') : null);
     return h('p', { class: 'small muted' }, 'ブラウザの通知がブロックされています。通知を受け取るには、サイトの設定で許可してください。');
   }
   function updateProgress() {
