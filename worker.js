@@ -85,6 +85,7 @@ async function scanStore(name, batch, cb, onBatch) {
     if (onBatch) onBatch(rows.length);
     if (rows.length < batch) break;
     last = rows[rows.length - 1].i;
+    if (last === undefined || last === null) break;
   }
 }
 
@@ -262,6 +263,7 @@ async function doUpdate() {
     const fs = tx.objectStore('files_' + gen);
     const ds = tx.objectStore('folders_' + gen);
     for (const ch of changes) {
+      if (!ch.fileId) continue; // 共有ドライブ自体の変更（changeType=drive）には fileId がない。キーなしで delete すると「No valid key…」になる
       const f = ch.file;
       if (ch.removed || !f || (!st.includeShared && f.driveId)) { fs.delete(ch.fileId); ds.delete(ch.fileId); continue; }
       const c = compact(f);
