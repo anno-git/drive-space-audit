@@ -139,6 +139,31 @@ function compact(f) {
 }
 
 /* ---------- 全件取得（途中再開に対応） ---------- */
+/* ---------- 共有ドライブの名前 ----------
+   共有ドライブのルートは「id が driveId と同じフォルダ」なので、files.get で名前が取れる（メタデータ権限だけで足りる）。
+   取得に失敗しても分析は止めず、名前なしの表示にする。 */
+async function refreshDriveNames(gen) {
+  try {
+    const ids = new Set();
+    for (const store of ['files_' + gen, 'folders_' + gen]) {
+      await scanStore(store, 5000, (r) => { if (r.d) ids.add(r.d); });
+    }
+    const old = (await getMeta('drives')) || {};
+    const next = {};
+    let changed = false;
+    for (const id of ids) {
+      if (old[id]) { next[id] = old[id]; continue; }
+      try {
+        const r = await api('files/' + encodeURIComponent(id), { fields: 'id,name', supportsAllDrives: 'true' });
+        if (r && r.name) { next[id] = r.name; changed = true; }
+      } catch (e) { if (e instanceof Cancelled) throw e; /* 名前なしのまま続ける */ }
+    }
+    if (Object.keys(old).some((k) => !(k in next))) changed = true;
+    if (changed) await put('meta', { k: 'drives', v: next });
+    return changed;
+  } catch (e) { if (e instanceof Cancelled) throw e; return false; }
+}
+
 async function doScan(a) {
   let st = await getState();
   let sc = st.scan;
@@ -193,6 +218,7 @@ async function doScan(a) {
       text: DC.fmtNum(sc.count) + ' 件を取得しました' });
     if (!sc.done && cancelFlag) throw new Cancelled();
   }
+  if (sc.includeShared) await refreshDriveNames(sc.gen);
   const old = st.active;
   st.active = sc.gen;
   st.changesToken = sc.startPageToken;
@@ -254,7 +280,8 @@ async function doUpdate() {
   st.fileCount = await rp(db.transaction('files_' + gen).objectStore('files_' + gen).count());
   st.folderCount = await rp(db.transaction('folders_' + gen).objectStore('folders_' + gen).count());
   st.lastUpdateAt = Date.now();
-  if (total > 0) st.snapshot = (st.snapshot || 0) + 1;
+  const namesChanged = st.includeShared ? await refreshDriveNames(gen) : false; // 名前が取れたら、再分析で表示に反映する
+  if (total > 0 || namesChanged) st.snapshot = (st.snapshot || 0) + 1;
   st.lastChangeCount = total;
   await putState(st);
   return st;
@@ -276,6 +303,7 @@ function pushBounded(list, rec, K) {
 async function buildTree(G, opt, ignoreIds, quiet) {
   if (!quiet) post({ ev: 'progress', phase: 'analyze', text: 'フォルダ構造を読み込み中…' });
   const folders = await rp(db.transaction('folders_' + G).objectStore('folders_' + G).getAll());
+  const driveNames = (await getMeta('drives')) || {};
   const nF = folders.length;
   const fIdx = new Map();
   for (let k = 0; k < nF; k++) fIdx.set(folders[k].i, k);
@@ -300,7 +328,7 @@ async function buildTree(G, opt, ignoreIds, quiet) {
   }
 
   const pathCache = new Array(nF);
-  const rootLabel = (rec) => (rec.p ? (rec.d ? '共有ドライブ' : '(親フォルダ不明)') : ((rec.x & 2) ? 'マイドライブ' : '共有アイテム'));
+  const rootLabel = (rec) => (rec.p ? (rec.d ? (driveNames[rec.d] || '共有ドライブ') : '(親フォルダ不明)') : ((rec.x & 2) ? 'マイドライブ' : '共有アイテム'));
   function folderPath(k, depth) {
     let s = pathCache[k];
     if (s !== undefined) return s;
