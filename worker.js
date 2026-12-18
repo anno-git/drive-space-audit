@@ -881,6 +881,10 @@ self.onmessage = async (e) => {
     const result = await handlers[cmd](args || {});
     post({ id, ok: true, result });
   } catch (err) {
-    post({ id, ok: false, error: { message: err.message, name: err.name, status: err.status, needFull: !!err.needFull } });
+    // IndexedDB など、ブラウザ由来のエラーは原因の切り分けができるよう、どの処理で起きたかを末尾に付ける
+    const isDom = typeof DOMException !== 'undefined' && err instanceof DOMException;
+    if (isDom) console.error('[drive-space-audit] ' + cmd + ' failed:', err.name, err.message, err.stack);
+    const tail = isDom ? '（' + cmd + ' / ' + err.name + '）' : '';
+    post({ id, ok: false, error: { message: (err && err.message || String(err)) + tail, name: err && err.name, status: err && err.status, needFull: !!(err && err.needFull), stack: err && err.stack } });
   }
 };
