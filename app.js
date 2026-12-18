@@ -362,7 +362,8 @@
       const ds = (p.phase === 'scan' && p.drives) || [];
       dv.replaceChildren(...(ds.length ? [h('div', { class: 'muted' }, '共有ドライブごとの取得済み件数（取得が終わるまで増えます。ドライブごとの完了は、全体の取得が終わるまで判定できません）'),
         ...ds.slice(0, 12).map((d) => h('div', {}, (d.name || '（名前を取得できていません）') + '：' + fmtNum(d.count) + ' 件')),
-        ds.length > 12 ? h('div', { class: 'muted' }, 'ほか ' + (ds.length - 12) + ' 件の共有ドライブ') : null].filter(Boolean) : []));
+        ds.length > 12 ? h('div', { class: 'muted' }, 'ほか ' + (ds.length - 12) + ' 件の共有ドライブ') : null,
+        ds.some((d) => !d.name) ? h('div', { class: 'muted' }, '名前が出ないときは、ログインし直して、新しい権限（Driveの閲覧）に同意してください。') : null].filter(Boolean) : []));
     }
   }
 

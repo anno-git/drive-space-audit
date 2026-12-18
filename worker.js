@@ -158,6 +158,7 @@ async function listDrives() {
   } catch (e) { if (e instanceof Cancelled) throw e; return null; }
 }
 async function refreshDriveNames(gen) {
+  // 名前は drives.list の結果だけを使う。files.get(driveId) はルートフォルダの汎用名（「ドライブ」など）が返るので使わない。
   try {
     const ids = new Set();
     for (const store of ['files_' + gen, 'folders_' + gen]) {
@@ -165,19 +166,10 @@ async function refreshDriveNames(gen) {
     }
     const old = (await getMeta('drives')) || {};
     const listed = await listDrives();
+    if (!listed) return false; // 取れなかったら、いまある名前は触らない
     const next = {};
-    let changed = false;
-    for (const id of ids) {
-      let nm = (listed && listed[id]) || old[id] || '';
-      if (!nm) {
-        try {
-          const r = await api('files/' + encodeURIComponent(id), { fields: 'id,name', supportsAllDrives: 'true' });
-          nm = (r && r.name) || '';
-        } catch (e) { if (e instanceof Cancelled) throw e; /* 名前なしのまま続ける */ }
-      }
-      if (nm) { next[id] = nm; if (old[id] !== nm) changed = true; }
-    }
-    if (Object.keys(old).some((k) => !(k in next))) changed = true;
+    for (const id of ids) if (listed[id]) next[id] = listed[id];
+    const changed = JSON.stringify(Object.entries(next).sort()) !== JSON.stringify(Object.entries(old).sort());
     if (changed) await put('meta', { k: 'drives', v: next });
     return changed;
   } catch (e) { if (e instanceof Cancelled) throw e; return false; }
@@ -209,6 +201,7 @@ async function doScan(a) {
   if (sc.includeShared && !sc.driveListed) {
     // 見える共有ドライブを先に一覧して、件数0のものも含めて画面に出せるようにする
     const listed = await listDrives();
+    sc.driveNames = {}; // 古い方式で入った名前（ルートフォルダの汎用名）は捨てる
     if (listed) for (const [id, nm] of Object.entries(listed)) { sc.driveNames[id] = nm; if (!(id in sc.drives)) sc.drives[id] = 0; }
     sc.driveListed = true;
   }
@@ -233,11 +226,6 @@ async function doScan(a) {
     for (const f of files) {
       if (!f.driveId) continue;
       sc.drives[f.driveId] = (sc.drives[f.driveId] || 0) + 1;
-      if (!(f.driveId in sc.driveNames)) {
-        sc.driveNames[f.driveId] = '';
-        try { const r = await api('files/' + encodeURIComponent(f.driveId), { fields: 'id,name', supportsAllDrives: 'true' }); sc.driveNames[f.driveId] = (r && r.name) || ''; }
-        catch (e) { if (e instanceof Cancelled) throw e; }
-      }
     }
     const tx = db.transaction(['files_' + sc.gen, 'folders_' + sc.gen, 'meta'], 'readwrite');
     const fs = tx.objectStore('files_' + sc.gen);
@@ -259,9 +247,6 @@ async function doScan(a) {
     if (!sc.done && cancelFlag) throw new Cancelled();
   }
   if (sc.includeShared) {
-    const known = Object.assign({}, (await getMeta('drives')) || {});
-    for (const [id, nm] of Object.entries(sc.driveNames || {})) if (nm) known[id] = nm;
-    await put('meta', { k: 'drives', v: known });
     await refreshDriveNames(sc.gen); // 取得中に名前が取れなかった分を取り直す
     const names = (await getMeta('drives')) || {};
     st.sharedDrives = Object.entries(sc.drives || {}).map(([id, count]) => ({ id, name: names[id] || '', count })).sort((x, y) => y.count - x.count);
