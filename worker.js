@@ -141,8 +141,22 @@ function compact(f) {
 
 /* ---------- 全件取得（途中再開に対応） ---------- */
 /* ---------- 共有ドライブの名前 ----------
-   共有ドライブのルートは「id が driveId と同じフォルダ」なので、files.get で名前が取れる（メタデータ権限だけで足りる）。
-   取得に失敗しても分析は止めず、名前なしの表示にする。 */
+   drives.list（drive.readonly が必要）で、見える共有ドライブの id と名前を一度に取る。
+   権限が足りない・失敗したときは null を返し、呼び出し側は files.get(driveId)（共有ドライブのルートフォルダ）にフォールバックする。 */
+async function listDrives() {
+  try {
+    const out = {};
+    let pt = '';
+    do {
+      const params = { pageSize: '100', fields: 'nextPageToken,drives(id,name)' };
+      if (pt) params.pageToken = pt;
+      const r = await api('drives', params);
+      for (const d of r.drives || []) out[d.id] = d.name || '';
+      pt = r.nextPageToken || '';
+    } while (pt);
+    return out;
+  } catch (e) { if (e instanceof Cancelled) throw e; return null; }
+}
 async function refreshDriveNames(gen) {
   try {
     const ids = new Set();
@@ -150,14 +164,18 @@ async function refreshDriveNames(gen) {
       await scanStore(store, 5000, (r) => { if (r.d) ids.add(r.d); });
     }
     const old = (await getMeta('drives')) || {};
+    const listed = await listDrives();
     const next = {};
     let changed = false;
     for (const id of ids) {
-      if (old[id]) { next[id] = old[id]; continue; }
-      try {
-        const r = await api('files/' + encodeURIComponent(id), { fields: 'id,name', supportsAllDrives: 'true' });
-        if (r && r.name) { next[id] = r.name; changed = true; }
-      } catch (e) { if (e instanceof Cancelled) throw e; /* 名前なしのまま続ける */ }
+      let nm = (listed && listed[id]) || old[id] || '';
+      if (!nm) {
+        try {
+          const r = await api('files/' + encodeURIComponent(id), { fields: 'id,name', supportsAllDrives: 'true' });
+          nm = (r && r.name) || '';
+        } catch (e) { if (e instanceof Cancelled) throw e; /* 名前なしのまま続ける */ }
+      }
+      if (nm) { next[id] = nm; if (old[id] !== nm) changed = true; }
     }
     if (Object.keys(old).some((k) => !(k in next))) changed = true;
     if (changed) await put('meta', { k: 'drives', v: next });
@@ -188,6 +206,12 @@ async function doScan(a) {
   }
   sc.expectedBytes = Number(a.expectedBytes) || sc.expectedBytes || 0;
   if (!sc.drives) { sc.drives = {}; sc.driveNames = {}; } // 古い保存状態から再開した場合
+  if (sc.includeShared && !sc.driveListed) {
+    // 見える共有ドライブを先に一覧して、件数0のものも含めて画面に出せるようにする
+    const listed = await listDrives();
+    if (listed) for (const [id, nm] of Object.entries(listed)) { sc.driveNames[id] = nm; if (!(id in sc.drives)) sc.drives[id] = 0; }
+    sc.driveListed = true;
+  }
   const t0 = Date.now();
   const n0 = sc.count, b0 = sc.bytes;
   // 直近60秒の速さで残り時間を見積もる（中断・再ログイン待ち・再開をまたいでも、全体の平均に引きずられない）

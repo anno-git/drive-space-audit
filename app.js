@@ -3,7 +3,7 @@
   'use strict';
   const cfg = Object.assign({
     CLIENT_ID: '',
-    SCOPE: 'https://www.googleapis.com/auth/drive.metadata.readonly',
+    SCOPE: 'https://www.googleapis.com/auth/drive.readonly',
     API_BASE: 'https://www.googleapis.com/drive/v3/',
     GIS_URL: 'https://accounts.google.com/gsi/client',
   }, window.APP_CONFIG || {});

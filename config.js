@@ -5,7 +5,7 @@ window.APP_CONFIG = {
   CLIENT_ID: '',
 
   // 以下は通常は変更不要です。
-  SCOPE: 'https://www.googleapis.com/auth/drive.metadata.readonly',
+  SCOPE: 'https://www.googleapis.com/auth/drive.readonly',
   API_BASE: 'https://www.googleapis.com/drive/v3/',
   GIS_URL: 'https://accounts.google.com/gsi/client',
 };
