@@ -213,7 +213,7 @@
 
   async function actScan(fresh) {
     if (fresh && S.state && S.state.active && !confirm('すべて取り直します。完了するまでは、いまのキャッシュが残ります。よろしいですか？')) return;
-    const st = await runTask('Driveの一覧を取得しています', () => call('scan', { fresh: !!fresh, includeShared: S.includeShared, expectedBytes: S.includeShared ? 0 : (Number(S.about && S.about.storageQuota && S.about.storageQuota.usageInDrive) || 0) }));
+    const st = await runTask('Driveの一覧を取得しています', () => call('scan', { fresh: !!fresh, includeShared: S.includeShared, expectedBytes: Number(S.about && S.about.storageQuota && S.about.storageQuota.usageInDrive) || 0 }));
     if (st && st.active && !st.scan) await actAnalyze();
   }
   async function actUpdate(quiet) {
@@ -318,6 +318,7 @@
       h('div', { id: 'pg-text' }, (S.progress && S.progress.text) || ''),
       h('div', { id: 'pg-bar', class: 'bar indeterminate' }, h('i')),
       h('div', { id: 'pg-est', class: 'small' }),
+      h('div', { id: 'pg-drives', class: 'small' }),
       h('div', { id: 'pg-note', class: 'small muted' }, S.note || ''),
       notifyHint(),
       S.needRelogin ? h('div', { class: 'notice warn' }, 'ログインの有効期限が切れました。続けるには、もう一度ログインしてください。 ',
@@ -347,13 +348,21 @@
     if (est && p.phase === 'scan' && p.expected > 0) {
       const frac = Math.min(0.99, p.bytes / p.expected);
       const left = p.bytesRate > 0 && p.elapsed >= 15 ? (p.expected - p.bytes) / p.bytesRate : 0;
-      est.textContent = '進み具合の目安：約 ' + Math.round(frac * 100) + '%'
-        + (left > 0 ? '　残り約 ' + (left < 90 ? '1分未満' : Math.round(left / 60) + ' 分') : '')
-        + '（Driveの使用容量 ' + fmtBytes(p.expected) + ' のうち ' + fmtBytes(p.bytes) + ' を取得。ファイルの総数は取得できないため、あくまで目安です）';
-      if (bar) { bar.classList.remove('indeterminate'); bar.firstChild.style.width = Math.round(frac * 100) + '%'; }
+      const own = S.includeShared; // 共有ドライブを含める取得では、使用容量が自分の分だけなので、「自分のファイル分」の目安になる
+      est.textContent = (own ? '自分のファイル分の進み具合の目安：約 ' : '進み具合の目安：約 ') + Math.round(frac * 100) + '%'
+        + (left > 0 ? '　' + (own ? '自分の分の残り約 ' : '残り約 ') + (left < 90 ? '1分未満' : Math.round(left / 60) + ' 分') : '')
+        + '（Driveの使用容量 ' + fmtBytes(p.expected) + ' のうち ' + fmtBytes(p.bytes) + ' を取得。ファイルの総数は取得できないため、あくまで目安です）'
+        + (own ? ' 共有ドライブの分は総量が分からないため、この割合には含まれません。' : '');
+      if (bar && !own) { bar.classList.remove('indeterminate'); bar.firstChild.style.width = Math.round(frac * 100) + '%'; }
     } else if (est && p.phase === 'scan' && S.includeShared) {
-      // 使用容量は自分のドライブ分だけなので、共有ドライブを含めると割合が出せない
-      est.textContent = '共有ドライブを含めた取得では、進み具合と終了時刻の目安は出せません（共有ドライブの総量を取得できないため）。';
+      est.textContent = '共有ドライブを含めた取得では、全体の進み具合と終了時刻の目安は出せません。';
+    }
+    const dv = $('#pg-drives');
+    if (dv) {
+      const ds = (p.phase === 'scan' && p.drives) || [];
+      dv.replaceChildren(...(ds.length ? [h('div', { class: 'muted' }, '共有ドライブごとの取得済み件数（取得が終わるまで増えます。ドライブごとの完了は、全体の取得が終わるまで判定できません）'),
+        ...ds.slice(0, 12).map((d) => h('div', {}, (d.name || '（名前を取得できていません）') + '：' + fmtNum(d.count) + ' 件')),
+        ds.length > 12 ? h('div', { class: 'muted' }, 'ほか ' + (ds.length - 12) + ' 件の共有ドライブ') : null].filter(Boolean) : []));
     }
   }
 
@@ -385,7 +394,9 @@
       c.append(h('dl', { class: 'kv' },
         h('dt', {}, '保存済み'), h('dd', {}, fmtNum(st.fileCount) + ' ファイル / ' + fmtNum(st.folderCount) + ' フォルダ'),
         h('dt', {}, '最終更新'), h('dd', {}, fmtDateTime(st.lastUpdateAt) + '（全件取得：' + fmtDateTime(st.lastFullScanAt) + '）'),
-        h('dt', {}, '範囲'), h('dd', {}, st.includeShared ? 'マイドライブ ＋ 共有ドライブ' : 'マイドライブ（共有されたものを含む）')),
+        h('dt', {}, '範囲'), h('dd', {}, st.includeShared ? 'マイドライブ ＋ 共有ドライブ' : 'マイドライブ（共有されたものを含む）'),
+        ...(st.includeShared && st.sharedDrives && st.sharedDrives.length ? [h('dt', {}, '共有ドライブ'),
+          h('dd', {}, ...st.sharedDrives.flatMap((d, i) => [i ? h('br') : null, (d.name || '（名前を取得できていません）') + '：' + fmtNum(d.count) + ' 件']).filter(Boolean), h('div', { class: 'small muted' }, '全件取得が終わった時点の件数です（フォルダを含む）'))] : [])),
         h('div', { class: 'row' },
           h('button', { class: 'primary', disabled: dis, onclick: () => actUpdate(false) }, '変更分だけ更新（速い）'),
           h('button', { class: 'ghost', disabled: dis, onclick: () => actScan(true) }, '全件取り直し')),

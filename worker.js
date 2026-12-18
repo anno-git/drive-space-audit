@@ -165,6 +165,10 @@ async function refreshDriveNames(gen) {
   } catch (e) { if (e instanceof Cancelled) throw e; return false; }
 }
 
+function driveList(sc) {
+  return Object.entries(sc.drives || {}).map(([id, count]) => ({ id, name: (sc.driveNames || {})[id] || '', count })).sort((a, b) => b.count - a.count);
+}
+
 async function doScan(a) {
   let st = await getState();
   let sc = st.scan;
@@ -173,7 +177,7 @@ async function doScan(a) {
     // 取得前に「変更履歴の起点」を控えておく。取得中に起きた変更は、あとで差分更新が拾う。
     const sp = await api('changes/startPageToken', { supportsAllDrives: 'true' });
     await clearStores(['files_' + gen, 'folders_' + gen]);
-    sc = { gen, pageToken: '', done: false, count: 0, folders: 0, startedAt: Date.now(), startPageToken: sp.startPageToken, includeShared: !!a.includeShared, bytes: 0 };
+    sc = { gen, pageToken: '', done: false, count: 0, folders: 0, startedAt: Date.now(), startPageToken: sp.startPageToken, includeShared: !!a.includeShared, bytes: 0, drives: {}, driveNames: {} };
     st.scan = sc;
     await putState(st);
   }
@@ -183,6 +187,7 @@ async function doScan(a) {
     await scanStore('files_' + sc.gen, 5000, (f) => { if (f.x & 2) sc.bytes += f.q; }, () => {});
   }
   sc.expectedBytes = Number(a.expectedBytes) || sc.expectedBytes || 0;
+  if (!sc.drives) { sc.drives = {}; sc.driveNames = {}; } // 古い保存状態から再開した場合
   const t0 = Date.now();
   const n0 = sc.count, b0 = sc.bytes;
   // 直近60秒の速さで残り時間を見積もる（中断・再ログイン待ち・再開をまたいでも、全体の平均に引きずられない）
@@ -200,6 +205,16 @@ async function doScan(a) {
     if (sc.pageToken) params.pageToken = sc.pageToken;
     const resp = await api('files', params);
     const files = resp.files || [];
+    // 共有ドライブごとの件数と名前（名前が取れなくても続ける。一度失敗したドライブは取り直さない）
+    for (const f of files) {
+      if (!f.driveId) continue;
+      sc.drives[f.driveId] = (sc.drives[f.driveId] || 0) + 1;
+      if (!(f.driveId in sc.driveNames)) {
+        sc.driveNames[f.driveId] = '';
+        try { const r = await api('files/' + encodeURIComponent(f.driveId), { fields: 'id,name', supportsAllDrives: 'true' }); sc.driveNames[f.driveId] = (r && r.name) || ''; }
+        catch (e) { if (e instanceof Cancelled) throw e; }
+      }
+    }
     const tx = db.transaction(['files_' + sc.gen, 'folders_' + sc.gen, 'meta'], 'readwrite');
     const fs = tx.objectStore('files_' + sc.gen);
     const ds = tx.objectStore('folders_' + sc.gen);
@@ -215,11 +230,18 @@ async function doScan(a) {
     await txDone(tx); // ページ単位で原子的に保存。ここまでが「再開できる地点」。
     const el = (Date.now() - t0) / 1000;
     post({ ev: 'progress', phase: 'scan', count: sc.count, elapsed: el, rate: el > 0 ? (sc.count - n0) / el : 0,
-      bytes: sc.bytes, expected: sc.expectedBytes, bytesRate: recentRate(),
+      bytes: sc.bytes, expected: sc.expectedBytes, bytesRate: recentRate(), drives: driveList(sc),
       text: DC.fmtNum(sc.count) + ' 件を取得しました' });
     if (!sc.done && cancelFlag) throw new Cancelled();
   }
-  if (sc.includeShared) await refreshDriveNames(sc.gen);
+  if (sc.includeShared) {
+    const known = Object.assign({}, (await getMeta('drives')) || {});
+    for (const [id, nm] of Object.entries(sc.driveNames || {})) if (nm) known[id] = nm;
+    await put('meta', { k: 'drives', v: known });
+    await refreshDriveNames(sc.gen); // 取得中に名前が取れなかった分を取り直す
+    const names = (await getMeta('drives')) || {};
+    st.sharedDrives = Object.entries(sc.drives || {}).map(([id, count]) => ({ id, name: names[id] || '', count })).sort((x, y) => y.count - x.count);
+  } else st.sharedDrives = [];
   const old = st.active;
   st.active = sc.gen;
   st.changesToken = sc.startPageToken;
