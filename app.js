@@ -345,7 +345,9 @@
     t.textContent = s; n.textContent = S.note || '';
     // 総ファイル数はDriveから取れないので、「使用容量のうち、どこまで取得したか」から進み具合を推定する
     const est = $('#pg-est'), bar = $('#pg-bar');
-    if (est && p.phase === 'scan' && p.expected > 0) {
+    if (est && p.phase === 'scan' && S.includeShared && p.userDone && p.perDrive) {
+      est.textContent = '自分のファイル分の取得は終わりました。残りは共有ドライブです（総量が分からないため、割合は出せません）。';
+    } else if (est && p.phase === 'scan' && p.expected > 0) {
       const frac = Math.min(0.99, p.bytes / p.expected);
       const left = p.bytesRate > 0 && p.elapsed >= 15 ? (p.expected - p.bytes) / p.bytesRate : 0;
       const own = S.includeShared; // 共有ドライブを含める取得では、使用容量が自分の分だけなので、「自分のファイル分」の目安になる
@@ -360,8 +362,22 @@
     const dv = $('#pg-drives');
     if (dv) {
       const ds = (p.phase === 'scan' && p.drives) || [];
-      dv.replaceChildren(...(ds.length ? [h('div', { class: 'muted' }, '共有ドライブごとの取得済み件数（取得が終わるまで増えます。ドライブごとの完了は、全体の取得が終わるまで判定できません）'),
-        ...ds.slice(0, 12).map((d) => h('div', {}, (d.name || '（名前を取得できていません）') + '：' + fmtNum(d.count) + ' 件')),
+      const label = (d) => {
+        const nm = d.name || '（名前を取得できていません）';
+        const n = fmtNum(d.count) + ' 件';
+        if (d.state === 'done') return nm + '：' + n + '　完了';
+        if (d.state === 'error') return nm + '：取得できませんでした（' + (d.err || '理由不明') + '）';
+        if (d.state === 'wait') return nm + '：待機中';
+        if (d.state === 'active') return nm + '：' + n + '　取得中';
+        return nm + '：' + n;
+      };
+      const order = { active: 0, error: 1, wait: 2, done: 3, '': 0 };
+      const sorted = ds.slice().sort((x, y) => (order[x.state] - order[y.state]) || (y.count - x.count));
+      const head = p.perDrive
+        ? '共有ドライブ ' + p.drivesTotal + ' 件のうち、' + p.drivesDone + ' 件の取得が終わりました（自分のファイル' + (p.userDone ? 'は取得済み' : 'を先に取得します') + '）'
+        : '共有ドライブごとの取得済み件数（この取得方法では、ドライブごとの完了は判定できません。全体が終わるまで増えます）';
+      dv.replaceChildren(...(ds.length ? [h('div', { class: 'muted' }, head),
+        ...sorted.slice(0, 12).map((d) => h('div', {}, label(d))),
         ds.length > 12 ? h('div', { class: 'muted' }, 'ほか ' + (ds.length - 12) + ' 件の共有ドライブ') : null,
         ds.some((d) => !d.name) ? h('div', { class: 'muted' }, '名前が出ないときは、ログインし直して、新しい権限（Driveの閲覧）に同意してください。') : null].filter(Boolean) : []));
     }
@@ -397,7 +413,7 @@
         h('dt', {}, '最終更新'), h('dd', {}, fmtDateTime(st.lastUpdateAt) + '（全件取得：' + fmtDateTime(st.lastFullScanAt) + '）'),
         h('dt', {}, '範囲'), h('dd', {}, st.includeShared ? 'マイドライブ ＋ 共有ドライブ' : 'マイドライブ（共有されたものを含む）'),
         ...(st.includeShared && st.sharedDrives && st.sharedDrives.length ? [h('dt', {}, '共有ドライブ'),
-          h('dd', {}, ...st.sharedDrives.flatMap((d, i) => [i ? h('br') : null, (d.name || '（名前を取得できていません）') + '：' + fmtNum(d.count) + ' 件']).filter(Boolean), h('div', { class: 'small muted' }, '全件取得が終わった時点の件数です（フォルダを含む）'))] : [])),
+          h('dd', {}, ...st.sharedDrives.flatMap((d, i) => [i ? h('br') : null, (d.name || '（名前を取得できていません）') + '：' + (d.err ? '取得できませんでした（' + d.err + '）' : fmtNum(d.count) + ' 件')]).filter(Boolean), h('div', { class: 'small muted' }, '全件取得が終わった時点の件数です（フォルダを含む）'))] : [])),
         h('div', { class: 'row' },
           h('button', { class: 'primary', disabled: dis, onclick: () => actUpdate(false) }, '変更分だけ更新（速い）'),
           h('button', { class: 'ghost', disabled: dis, onclick: () => actScan(true) }, '全件取り直し')),
