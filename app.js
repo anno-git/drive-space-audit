@@ -351,6 +351,9 @@
         + (left > 0 ? '　残り約 ' + (left < 90 ? '1分未満' : Math.round(left / 60) + ' 分') : '')
         + '（Driveの使用容量 ' + fmtBytes(p.expected) + ' のうち ' + fmtBytes(p.bytes) + ' を取得。ファイルの総数は取得できないため、あくまで目安です）';
       if (bar) { bar.classList.remove('indeterminate'); bar.firstChild.style.width = Math.round(frac * 100) + '%'; }
+    } else if (est && p.phase === 'scan' && S.includeShared) {
+      // 使用容量は自分のドライブ分だけなので、共有ドライブを含めると割合が出せない
+      est.textContent = '共有ドライブを含めた取得では、進み具合と終了時刻の目安は出せません（共有ドライブの総量を取得できないため）。';
     }
   }
 
@@ -388,7 +391,7 @@
           h('button', { class: 'ghost', disabled: dis, onclick: () => actScan(true) }, '全件取り直し')),
         h('p', { class: 'small muted' }, '開くたびに自動で変更分だけ反映します。全件取り直しは、変更履歴の期限が切れたときなどに使います。'));
     } else {
-      c.append(h('p', {}, 'まだ取得していません。最初の1回だけ全件を取得します（ファイル数しだいで数分〜数十分）。'),
+      c.append(h('p', {}, 'まだ取得していません。最初の1回だけ全件を取得します。共有ドライブも対象にしたい場合は、あとから足せないので、始める前に「共有ドライブも含める」にチェックを入れてください。'),
         h('label', { class: 'row small' }, h('input', { type: 'checkbox', checked: S.includeShared, disabled: dis,
           onchange: (e) => { S.includeShared = e.target.checked; ls.set('dc.includeShared', S.includeShared); } }), '共有ドライブも含める'),
         h('p', {}, h('button', { class: 'primary', disabled: dis, onclick: () => actScan(true) }, '取得を始める')));
