@@ -139,6 +139,11 @@ function compact(f) {
   };
 }
 
+async function fetchRootId() {
+  try { return (await api('files/root', { fields: 'id' })).id || ''; }
+  catch { return ''; }
+}
+
 /* ---------- 全件取得（途中再開に対応） ---------- */
 /* ---------- 共有ドライブの名前 ----------
    drives.list（drive.readonly が必要）で、見える共有ドライブの id と名前を一度に取る。
@@ -291,6 +296,7 @@ async function doScan(a) {
   } else st.sharedDrives = [];
   const old = st.active;
   st.active = sc.gen;
+  if (!st.rootId) st.rootId = await fetchRootId();
   st.changesToken = sc.startPageToken;
   st.includeShared = sc.includeShared;
   st.lastFullScanAt = Date.now();
@@ -352,7 +358,12 @@ async function doUpdate() {
   st.folderCount = await rp(db.transaction('folders_' + gen).objectStore('folders_' + gen).count());
   st.lastUpdateAt = Date.now();
   const namesChanged = st.includeShared ? await refreshDriveNames(gen) : false; // 名前が取れたら、再分析で表示に反映する
-  if (total > 0 || namesChanged) st.snapshot = (st.snapshot || 0) + 1;
+  let rootIdChanged = false;
+  if (!st.rootId) {
+    const rid = await fetchRootId();
+    if (rid) { st.rootId = rid; rootIdChanged = true; }
+  }
+  if (total > 0 || namesChanged || rootIdChanged) st.snapshot = (st.snapshot || 0) + 1;
   st.lastChangeCount = total;
   await putState(st);
   return st;
@@ -375,6 +386,7 @@ async function buildTree(G, opt, ignoreIds, quiet) {
   if (!quiet) post({ ev: 'progress', phase: 'analyze', text: 'フォルダ構造を読み込み中…' });
   const folders = await rp(db.transaction('folders_' + G).objectStore('folders_' + G).getAll());
   const driveNames = (await getMeta('drives')) || {};
+  const rootId = (await getState()).rootId || '';
   const nF = folders.length;
   const fIdx = new Map();
   for (let k = 0; k < nF; k++) fIdx.set(folders[k].i, k);
@@ -399,7 +411,7 @@ async function buildTree(G, opt, ignoreIds, quiet) {
   }
 
   const pathCache = new Array(nF);
-  const rootLabel = (rec) => (rec.p ? (rec.d ? (driveNames[rec.d] || '共有ドライブ') : '(親フォルダ不明)') : ((rec.x & 2) ? 'マイドライブ' : '共有アイテム'));
+  const rootLabel = (rec) => ((!rec.p || (rootId && rec.p === rootId)) ? ((rec.x & 2) ? 'マイドライブ' : '共有アイテム') : (rec.d ? (driveNames[rec.d] || '共有ドライブ') : '(親フォルダ不明)'));
   function folderPath(k, depth) {
     let s = pathCache[k];
     if (s !== undefined) return s;
